@@ -79,7 +79,7 @@ import {
 
 export const YSOCIAL_INBOX_LINKEDIN_ENV = 'YSOCIAL_INBOX_LINKEDIN';
 
-// Our own version, not the 202601 of Postiz that ends on 15.01.2027 (R20).
+// Independent of the Postiz publishing provider (R20).
 // 202611 is active until 16.11.2027 (Microsoft Learn, Migrations).
 export const LINKEDIN_INBOX_API_VERSION = '202611';
 

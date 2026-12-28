@@ -48,4 +48,5 @@ Getestet wird nur mit Kanälen von Y Social. Keine Kundenkanäle, keine Kundenda
 
 ## Bekannte Fristen
 
-- LinkedIn-API-Version 202601 in Postiz endet am 15.01.2027. Ab Dezember 2026 bei jedem Sync prüfen, welche Version Postiz nutzt (R20).
+- LinkedIn (R20) vor dem 15.01.2027 prüfen. Profil und Seite verwenden 202611. createCommentPost nutzt weiterhin 202306 für Folgekommentare über comment(), auch bei Seiten. Studio sendet genau einen value-Eintrag pro Kanal. Keine Folgekommentare freigeben, bis dieser Weg geprüft und aktualisiert ist.
+- Vor dem Start Sicherung, Rückspielprobe und Schemafreigabe einholen. Die drei Automation-Tabellen, zusätzliche Spalten und geänderten Indizes gegen den Tag-Diff prüfen. Bei Datenverlustwarnung abbrechen. Keine Automationen aktivieren. V113 und bereits laufende V112 getrennt prüfen.

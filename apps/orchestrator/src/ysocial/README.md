@@ -606,7 +606,7 @@ Abweisungen wie bei der Demo, dazu:
 
 ## Inbox für LinkedIn-Seiten (Backend, ab 0.10.0, Phase 3 PR 75)
 
-Dieselben Routen wie bei Meta, für Kanäle `linkedin-page` (E92). Lesen, als Seite antworten, löschen, liken. Kein Verbergen, die Comments API hat es nicht (W28). Logik in `libraries/ysocial/src/inbox/linkedin.inbox.ts`, Version `LinkedIn-Version: 202611` im eigenen Code, nicht die 202601 von Postiz (R20). Scopes aus Patch 7 (`r_organization_social_feed`, `w_organization_social_feed`), `r_organization_social` von Postiz.
+Dieselben Routen wie bei Meta, für Kanäle `linkedin-page` (E92). Lesen, als Seite antworten, löschen, liken. Kein Verbergen, die Comments API hat es nicht (W28). Logik in `libraries/ysocial/src/inbox/linkedin.inbox.ts`, Version `LinkedIn-Version: 202611` im eigenen Code, wie bei Postiz für reguläre Beiträge (R20). Scopes aus Patch 7 (`r_organization_social_feed`, `w_organization_social_feed`), `r_organization_social` von Postiz.
 
 | Variable | Wert |
 |---|---|

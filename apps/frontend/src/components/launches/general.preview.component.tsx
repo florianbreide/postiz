@@ -2,14 +2,16 @@ import { useIntegration } from '@gitroom/frontend/components/launches/helpers/us
 import { useMediaDirectory } from '@gitroom/react/helpers/use.media.directory';
 import clsx from 'clsx';
 import { VideoOrImage } from '@gitroom/react/helpers/video.or.image';
-import { FC } from 'react';
+import { FC, ReactNode } from 'react';
 import { textSlicer } from '@gitroom/helpers/utils/count.length';
+import { escape } from 'lodash';
 import { PlatformIcon } from '@gitroom/frontend/components/ui/platform.icon.component';
 import { useLaunchStore } from '@gitroom/frontend/components/new-launch/store';
 import { stripHtmlValidation } from '@gitroom/helpers/utils/strip.html.validation';
 
 export const GeneralPreviewComponent: FC<{
   maximumCharacters?: number;
+  firstPostCard?: ReactNode;
 }> = (props) => {
   const { value: topValue, integration } = useIntegration();
   const current = useLaunchStore((state) => state.current);
@@ -34,15 +36,19 @@ export const GeneralPreviewComponent: FC<{
     );
 
     const finalValue =
-      newContent
-        .slice(start, end)
-        .replace(/\[\[\[([.\s\S]*?)]]]/, (match, match1) => {
+      escape(newContent.slice(start, end)).replace(
+        /\[\[\[([.\s\S]*?)]]]/,
+        (match, match1) => {
           return `<span class="font-bold font-[arial]" style="color: #ae8afc">${match1}</span>`;
-        }) +
+        }
+      ) +
       `<mark class="bg-red-500" data-tooltip-id="tooltip" data-tooltip-content="This text will be cropped">` +
-      newContent.slice(end).replace(/\[\[\[([.\s\S]*?)]]]/, (match, match1) => {
-        return `<span class="font-bold font-[arial]" style="color: #ae8afc">${match1}</span>`;
-      }) +
+      escape(newContent.slice(end)).replace(
+        /\[\[\[([.\s\S]*?)]]]/,
+        (match, match1) => {
+          return `<span class="font-bold font-[arial]" style="color: #ae8afc">${match1}</span>`;
+        }
+      ) +
       `</mark>`;
 
     return { text: finalValue, images: p.image };
@@ -110,6 +116,7 @@ export const GeneralPreviewComponent: FC<{
                     : integration?.display || '@username'}
                 </div>
               </div>
+              {index === 0 && props.firstPostCard}
               <div
                 dir="auto"
                 className={clsx('text-wrap whitespace-pre', 'preview')}

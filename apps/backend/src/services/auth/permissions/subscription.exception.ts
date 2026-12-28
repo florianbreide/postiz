@@ -64,5 +64,20 @@ const getErrorMessage = (error: {
         default:
           return 'You have used all the clipping minutes of your subscription for this month. Please upgrade your subscription to clip more videos.';
       }
+    case Sections.AUTOMATIONS:
+      switch (error.action) {
+        default:
+          return 'Automations are not included in your subscription. Please upgrade your subscription to use automations.';
+      }
+    case Sections.AUTO_POST:
+      switch (error.action) {
+        default:
+          return 'Auto Post is not included in your subscription. Please upgrade your subscription to use Auto Post.';
+      }
+    case Sections.AI:
+      switch (error.action) {
+        default:
+          return 'AI is not included in your subscription. Please upgrade your subscription to use AI.';
+      }
   }
 };

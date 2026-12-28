@@ -250,11 +250,15 @@ describe('checkOnPlatform with the real Facebook and Instagram providers', () =>
   });
 
   it('instagram: media insights mean "found", an error "not found"', async () => {
+    fetchMock.mockResolvedValueOnce({ json: async () => ({ media_product_type: 'REELS' }) });
     graph({ data: [{ name: 'views', values: [{ value: 3 }] }] });
     expect(await instagram().checkOnPlatform('post-1', NOW)).toEqual({
       result: 'found',
     });
     expect(String(fetchMock.mock.calls[0][0])).toContain(
+      '/17900000000000001?fields=media_product_type'
+    );
+    expect(String(fetchMock.mock.calls[1][0])).toContain(
       '/17900000000000001/insights?'
     );
 
