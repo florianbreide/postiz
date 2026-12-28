@@ -26,13 +26,17 @@ export interface IAuthenticator {
   analytics?(
     id: string,
     accessToken: string,
-    date: number
+    date: number,
+    offset?: number // Days to move the window back: offset = date loads the previous period
   ): Promise<AnalyticsData[]>;
+  analyticsPreviousPeriod?: boolean; // analytics() honors `offset`, so the previous period is loaded for comparison
+  analyticsDays?(): number[]; // Date ranges (in days) analytics() supports, empty hides the channel analytics
   postAnalytics?(
     integrationId: string,
     accessToken: string,
     postId: string,
     fromDate: number,
+    integration?: Integration
   ): Promise<AnalyticsData[]>;
   resolveReleaseId?(
     accessToken: string,
@@ -67,10 +71,22 @@ export interface IAuthenticator {
   ): Promise<{ id: string; url: string }[]>;
 }
 
+export interface AnalyticsBreakdown {
+  label: string; // The dimension, e.g. 'Content type'
+  values: Array<{ label: string; total: string }>;
+}
+
 export interface AnalyticsData {
   label: string;
   data: Array<{ total: string; date: string }>;
   percentageChange: number;
+  average?: boolean; // averaged instead of summed, and shown with a %
+  ratio?: boolean; // The values are 0-1 ratios, shown as percentages
+  notDaily?: boolean; // The points are not one per day (e.g. a start and an end value): the period total is shown, never charted
+  aggregation?: 'sum' | 'average' | 'latest'; // How the daily points make the period value: sum (default), average (daily unique counts like reach) or latest (levels like total followers)
+  breakdowns?: AnalyticsBreakdown[]; // The metric split by a dimension (content type, reaction...), shown inside its card
+  total?: string; // The period value, set by the analytics service from data and aggregation
+  previous?: { total: string; from: string; to: string }; // The same metric over the previous period of the same length, when the provider loads it
 }
 
 
@@ -89,6 +105,7 @@ export type AuthTokenDetails = {
   expiresIn?: number; // The duration in seconds for which the access token is valid
   picture?: string;
   username: string;
+  scopes?: string[]; // The permissions the user granted, when the platform reports them
   additionalSettings?: {
     title: string;
     description: string;
@@ -123,12 +140,26 @@ export interface ISocialMediaIntegration {
   ): Promise<PostResponse[]>; // Schedules a new post
 }
 
+export type ProviderFeaturePage = 'calendar' | 'analytics' | 'automations';
+
+export type ProviderFeature = {
+  key: string;
+  title: string;
+  description: string;
+  scopes: string[];
+  // the pages that suggest a reconnect to a channel missing this feature (the
+  // calendar suggests every feature); none for a feature every channel was
+  // connected with
+  pages?: ProviderFeaturePage[];
+};
+
 export type PostResponse = {
   id: string; // The db internal id of the post
   postId: string; // The ID of the scheduled post returned by the platform
   releaseURL: string; // The URL of the post on the platform
   status: string; // Status of the operation or initial post status, 'pending' means the workflow must poll checkPostStatus
   pendingData?: any; // Opaque provider state used by checkPostStatus / finalizePost, never inspected by generic code
+  note?: string; // Something the user should know about a published post, saved on it
 };
 
 // Returned by checkPostStatus / finalizePost:
@@ -145,7 +176,7 @@ export type PostResponse = {
 export type PendingCheckResponse =
   | { status: 'pending'; pendingData: any }
   | { status: 'ready'; pendingData: any }
-  | { status: 'completed'; postId: string; releaseURL: string };
+  | { status: 'completed'; postId: string; releaseURL: string; note?: string };
 
 export type PostDetails<T = any> = {
   id: string;
@@ -190,8 +221,17 @@ export interface SocialProvider
   // that cannot be repeated.
   refreshRepeat?: boolean;
   convertToJPEG?: boolean;
-  stripLinks?: () => boolean;
+  stripLinks?: (settings?: any) => boolean;
+  // posts without media publish settings.url as a link preview card, so the
+  // organization's automatic link preview fills it from the post text
+  autoLinkPreview?: boolean;
+  // the link a post without autoLinkPreview still publishes as a card
+  linkPreviewUrl?: (settings?: any) => string | undefined;
   refreshCron?: boolean;
+  // The token is never refreshed before an analytics / missing call: it
+  // cannot be refreshed and does not expire on its stored expiration date,
+  // or those calls don't use it
+  noRefreshBeforeCall?: boolean;
   refreshErrorMessage?(err: any): string | undefined;
   dto?: any;
   maxLength: (additionalSettings?: any, settings?: any) => number;
@@ -233,7 +273,17 @@ export interface SocialProvider
   toolTip?: string;
   oneTimeToken?: boolean;
   isBetweenSteps: boolean;
+  // several pages of one login can be picked at once, each saved as a channel
+  multiAdd?: boolean;
+  pageRequiredToPost?: boolean;
+  isPageId?: (internalId: string) => boolean;
   scopes: string[];
+  // Asked for at connect only when automations are on (see requestedScopes),
+  // never required: a connect without them still works
+  optionalScopes?: string[];
+  // What a channel connected without a feature's scopes misses: it keeps
+  // working and is offered a reconnect (see IntegrationService.missingFeatures)
+  features?: ProviderFeature[];
   externalUrl?: (
     url: string
   ) => Promise<{ client_id: string; client_secret: string }>;
@@ -251,4 +301,47 @@ export interface SocialProvider
     accessToken: string,
     data: any
   ): Promise<FetchPageInformationResult>;
+  // Automations: the platform webhooks of comments and messages
+  grantedScopes?(integration: Integration): Promise<string[] | undefined>; // The permissions the channel's token has now, asked from the platform: fills them for channels connected before they were saved
+  automationWebhookGroup?: string; // Providers with the same group share one webhook callback and take each other's deliveries, so they must read the same payload format (Meta apps have a single Instagram callback for Facebook Login and Instagram Login)
+  automationVerification?(
+    request: AutomationWebhookRequest
+  ): Promise<string | boolean>; // GET: the challenge to answer or false, POST: whether the signature is valid
+  automationEvents?(payload: any): AutomationEvent[]; // Every comment and message of one webhook delivery
+  subscribeToAutomations?(integration: Integration): Promise<void>; // Without it the platform sends no webhook for this channel
+  automationCommentExists?(
+    integration: Integration,
+    comment: AutomationComment
+  ): Promise<boolean>; // Asked before answering: the comment is still there, from that person, on that post and recent. A forged or replayed webhook is never answered
+}
+
+export interface AutomationWebhookRequest {
+  method: string;
+  query: Record<string, any>;
+  headers: Record<string, any>;
+  body?: any;
+  rawBody?: Buffer;
+}
+
+export type AutomationEvent =
+  | {
+      type: 'comment';
+      accountId: string; // The channel's internalId
+      postIds: string[]; // The releaseIds the commented post can be stored with
+      commentId: string;
+      senderId: string;
+      senderName?: string;
+      text: string;
+    }
+  | {
+      type: 'message';
+      accountId: string;
+      senderId: string;
+      text: string;
+    };
+
+export interface AutomationComment {
+  id: string;
+  postId: string;
+  senderId: string;
 }

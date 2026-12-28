@@ -31,6 +31,10 @@ import 'dayjs/locale/tr';
 import 'dayjs/locale/vi';
 import localizedFormat from 'dayjs/plugin/localizedFormat';
 import { useModals } from '@gitroom/frontend/components/layout/new-modal';
+import {
+  suggestedFeatures,
+  useReconnectSuggested,
+} from '@gitroom/frontend/components/launches/reconnect.suggested';
 import clsx from 'clsx';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { ExistingDataContextProvider } from '@gitroom/frontend/components/launches/helpers/use.existing.data';
@@ -171,7 +175,10 @@ const DayNowLine: FC<{ now: dayjs.Dayjs; className?: string }> = ({
 );
 
 // Shared hook for post actions (edit, delete, statistics)
-const usePostActions = (onMutate?: () => void) => {
+export const usePostActions = (
+  onMutate?: () => void,
+  onClose?: () => void
+) => {
   const t = useT();
   const fetch = useFetch();
   const modal = useModals();
@@ -231,6 +238,7 @@ const usePostActions = (onMutate?: () => void) => {
               allIntegrations={integrations.map((p) => ({ ...p }))}
               reopenModal={editPost(post)}
               mutate={mutate}
+              onClose={onClose}
               integrations={
                 isDuplicate
                   ? integrations
@@ -250,7 +258,7 @@ const usePostActions = (onMutate?: () => void) => {
         title: ``,
       });
     },
-    [integrations, fetch, modal, mutate, toaster, t]
+    [integrations, fetch, modal, mutate, toaster, t, onClose]
   );
 
   const copyDebugJson = useCallback(
@@ -919,9 +927,6 @@ export const CalendarColumn: FC<{
         body: JSON.stringify({
           date: getDate.utc().format('YYYY-MM-DDTHH:mm:ss'),
           action,
-          // published posts always confirm via the modal before reaching here;
-          // for QUEUE posts the flag is a no-op on the server
-          ...(action === 'schedule' ? { republish: true } : {}),
         }),
       });
       if (status !== 500) {
@@ -1202,7 +1207,7 @@ export const CalendarColumn: FC<{
     </div>
   );
 });
-const CalendarItem: FC<{
+export const CalendarItem: FC<{
   date: dayjs.Dayjs;
   isBeforeNow: boolean;
   editPost: () => void;
@@ -1238,10 +1243,14 @@ const CalendarItem: FC<{
     showTime,
     missingRelease,
     openPost,
+    integrations,
   } = props;
   const { disableXAnalytics } = useVariables();
   const user = useUser();
   const brandMark = isBrandMark(post.integration?.providerIdentifier);
+  const reconnectSuggested = useReconnectSuggested('calendar');
+  const channel = integrations.find((p) => p.id === post.integration?.id);
+  const canReconnect = !!suggestedFeatures('calendar', channel).length;
   const showCreationMethodBadge =
     user?.impersonate &&
     post.creationMethod &&
@@ -1280,7 +1289,7 @@ const CalendarItem: FC<{
       {state === 'ERROR' && (
         <div
           className={clsx(
-            'absolute -top-[6px] -start-[6px] z-20 w-[18px] h-[18px] rounded-full bg-red-500 flex items-center justify-center text-white text-[11px] font-bold cursor-pointer',
+            'absolute -top-[6px] -start-[6px] z-[16] w-[18px] h-[18px] rounded-full bg-red-500 flex items-center justify-center text-white text-[11px] font-bold cursor-pointer',
             display === 'month' && 'mobile:hidden'
           )}
           data-tooltip-id="tooltip"
@@ -1293,11 +1302,37 @@ const CalendarItem: FC<{
       {state === 'PUBLISHED' && (
         <div
           className={clsx(
-            'absolute -top-[6px] -start-[6px] z-20 w-[18px] h-[18px] rounded-full bg-green-500 flex items-center justify-center text-white text-[11px] font-bold',
+            'absolute -top-[6px] -start-[6px] z-[16] w-[18px] h-[18px] rounded-full bg-green-500 flex items-center justify-center text-white text-[11px] font-bold',
             display === 'month' && 'mobile:hidden'
           )}
         >
           ✓
+        </div>
+      )}
+      {!!post.note && (
+        <div
+          className={clsx(
+            'absolute -top-[6px] -end-[6px] z-[16] w-[18px] h-[18px] rounded-full bg-blue-500 flex items-center justify-center text-white text-[11px] font-bold',
+            canReconnect && 'cursor-pointer',
+            display === 'month' && 'mobile:hidden'
+          )}
+          data-tooltip-id="tooltip"
+          data-tooltip-class-name="!max-w-[400px] break-words"
+          data-tooltip-content={
+            post.note +
+            (canReconnect
+              ? ' ' +
+                t(
+                  'reconnect_to_fix_note',
+                  'Reconnecting the channel is required to fix this for future posts, click this icon to reconnect.'
+                )
+              : '')
+          }
+          onClick={
+            channel && canReconnect ? reconnectSuggested(channel) : undefined
+          }
+        >
+          i
         </div>
       )}
       {showCreationMethodBadge && (
@@ -1349,7 +1384,7 @@ const CalendarItem: FC<{
               <OpenPost />
             </div>
           )}{' '}
-        {((post.integration.providerIdentifier === 'x' && disableXAnalytics) || !post.releaseId) ? (
+        {((post.integration.providerIdentifier === 'x' && disableXAnalytics) || !post.releaseId || (state !== 'PUBLISHED' && state !== 'ERROR')) ? (
           <></>
         ) : post.releaseId === 'missing' && missingRelease ? (
           <div

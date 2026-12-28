@@ -28,6 +28,8 @@ import { FinishTrial } from '@gitroom/frontend/components/billing/finish.trial';
 import { fromUtc } from '@gitroom/frontend/components/layout/set.timezone';
 import { timer } from '@gitroom/helpers/utils/timer';
 import { useDubClickId } from '@gitroom/frontend/components/layout/dubAnalytics';
+import { useXClickId } from '@gitroom/frontend/components/layout/x.pixel.component';
+import { useLinkedInClickId } from '@gitroom/frontend/components/layout/linkedin.pixel.component';
 import { LogoutComponent } from '@gitroom/frontend/components/layout/logout.component';
 import useCookie from 'react-use-cookie';
 import { usePaymentAction } from '@gitroom/frontend/components/billing/use.payment.action';
@@ -106,7 +108,11 @@ const useCredits = (type: (typeof creditTypes)[number]) => {
 
 const useRenewal = () => {
   const fetch = useFetch();
-  return useSWR<{ renewsAt: number | null; trialing: boolean }>(
+  return useSWR<{
+    renewsAt: number | null;
+    trialing: boolean;
+    unpaid: boolean;
+  }>(
     '/billing/renewal',
     async () => {
       const response = await fetch('/billing/renewal');
@@ -432,6 +438,8 @@ export const MainBillingComponent: FC<{
   const dub = useDubClickId();
   const [fbc] = useCookie('_fbc', '');
   const [fbp] = useCookie('_fbp', '');
+  const twclid = useXClickId();
+  const li_fat_id = useLinkedInClickId();
   const events = useFireEvents();
   const modal = useModals();
   const router = useRouter();
@@ -486,6 +494,7 @@ export const MainBillingComponent: FC<{
     setSubscription(sub);
   }, [sub]);
   const loadCredits = useLoadCredits();
+  const { data: renewal } = useRenewal();
   // credits follow the plan stored by the Stripe webhook: wait for it, then
   // show the new plan's totals and credits together
   const showConfirmedPlan = useCallback(
@@ -537,6 +546,7 @@ export const MainBillingComponent: FC<{
           const { cancel_at } = await (
             await fetch('/billing/cancel', {
               method: 'POST',
+              body: JSON.stringify({ cancel: false }),
             })
           ).json();
           setSubscription((subs) => ({
@@ -572,15 +582,33 @@ export const MainBillingComponent: FC<{
           }
           if (hasMembers) {
             messages.push(
-              `Your team members will be disabled and lose access to your organization until you upgrade to a plan that includes team members again`
+              t(
+                'billing_team_members_lose_access',
+                'Your team members will lose access to your organization until you move to a plan that includes team members again.'
+              )
             );
           }
+        }
+        if (subscription?.period === 'YEARLY' && monthlyOrYearly === 'off') {
+          messages.unshift(
+            t(
+              'billing_yearly_to_monthly_credit',
+              "Your unused yearly balance becomes account credit and pays for your monthly billing until it runs out. It isn't refunded to your card. To ask for a refund, contact support before switching."
+            )
+          );
         }
         if (billing === 'FREE') {
           if (
             subscription?.cancelAt ||
             (await deleteDialog(
-              `Are you sure you want to cancel your subscription?
+              `${
+                renewal?.unpaid
+                  ? t(
+                      'billing_cancel_unpaid_confirmation',
+                      'Your last payment did not go through, so cancelling takes effect immediately: you will lose access to Postiz as soon as you confirm, are you sure?'
+                    )
+                  : 'Are you sure you want to cancel your subscription?'
+              }
               ${messages.join(', ')}`,
               'Yes, cancel',
               'Cancel Subscription',
@@ -624,11 +652,16 @@ export const MainBillingComponent: FC<{
               setLoading(true);
               const response = await fetch('/billing/cancel', {
                 method: 'POST',
+                body: JSON.stringify({ cancel: true }),
               });
               if (!response.ok) {
                 throw new Error(`status ${response.status}`);
               }
               const { cancel_at } = await response.json();
+              if (!subscription?.cancelAt && renewal?.unpaid) {
+                window.location.reload();
+                return;
+              }
               setSubscription((subs) => ({
                 ...subs!,
                 cancelAt: cancel_at,
@@ -653,7 +686,7 @@ export const MainBillingComponent: FC<{
         }
         if (
           messages.length &&
-          !(await deleteDialog(messages.join(', '), 'Yes, continue'))
+          !(await deleteDialog(messages.join(' '), 'Yes, continue'))
         ) {
           return;
         }
@@ -668,6 +701,8 @@ export const MainBillingComponent: FC<{
               ...(dub ? { dub } : {}),
               ...(fbc ? { fbc } : {}),
               ...(fbp ? { fbp } : {}),
+              ...(twclid ? { twclid } : {}),
+              ...(li_fat_id ? { li_fat_id } : {}),
             }),
           })
         ).json();
@@ -739,7 +774,7 @@ export const MainBillingComponent: FC<{
         }
         setLoading(false);
       },
-    [monthlyOrYearly, subscription, user, utm, paymentAction]
+    [monthlyOrYearly, subscription, user, utm, paymentAction, renewal]
   );
   if (user?.isLifetime) {
     router.replace('/');

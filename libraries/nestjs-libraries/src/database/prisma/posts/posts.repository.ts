@@ -10,12 +10,15 @@ import {
 } from '@prisma/client';
 import { GetPostsDto } from '@gitroom/nestjs-libraries/dtos/posts/get.posts.dto';
 import { GetPostsListDto } from '@gitroom/nestjs-libraries/dtos/posts/get.posts.list.dto';
+import { SearchPostsDto } from '@gitroom/nestjs-libraries/dtos/posts/search.posts.dto';
+import striptags from 'striptags';
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import weekOfYear from 'dayjs/plugin/weekOfYear';
 import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
 import utc from 'dayjs/plugin/utc';
 import { v4 as uuidv4 } from 'uuid';
+import { capitalize } from 'lodash';
 import { CreateTagDto } from '@gitroom/nestjs-libraries/dtos/posts/create.tag.dto';
 import {
   EncryptionService,
@@ -166,10 +169,39 @@ export class PostsRepository {
   // bad_body failures whose message came from a provider handleErrors
   // mapping or a hand-written provider throw (unmapped API responses carry
   // the 'Unknown Error' placeholder instead). Internal debug strings (e.g.
-  // 'Refresh channel needed') and unmapped failures come out as null.
-  private curatedError(error?: string | null): string | null {
+  // 'No Post') and unmapped failures come out as null, except the two
+  // unconfirmed-post strings, which get the notification's text, and the
+  // reconnect / disabled channel stops, which get a fixed text.
+  private curatedError(
+    error?: string | null,
+    integration?: { providerIdentifier: string; name: string }
+  ): string | null {
     if (!error) {
       return null;
+    }
+    // the post may be live, but the platform never gave a final status
+    if (
+      error === 'Could not confirm the post status' ||
+      error === 'Could not publish after several attempts'
+    ) {
+      return `Your post was sent to ${capitalize(
+        integration?.providerIdentifier
+      )}, but we couldn't confirm it was published. Please check your ${
+        integration?.name
+      } account before posting again to avoid duplicates.`;
+    }
+    const reconnect = `We couldn't post to ${capitalize(
+      integration?.providerIdentifier
+    )} because your ${
+      integration?.name
+    } channel needs to be reconnected.`;
+    if (error === 'Refresh channel needed') {
+      return reconnect;
+    }
+    if (error === 'Channel disabled') {
+      return `We couldn't post to ${capitalize(
+        integration?.providerIdentifier
+      )} because your ${integration?.name} channel is disabled.`;
     }
     try {
       const parsed = JSON.parse(error);
@@ -179,6 +211,9 @@ export class PostsRepository {
             parsed?.failure?.cause?.applicationFailureInfo?.type,
             parsed?.failure?.cause?.message,
           ];
+      if (type === 'refresh_token') {
+        return reconnect;
+      }
       return type === 'bad_body' && message && message !== 'Unknown Error'
         ? message
         : null;
@@ -187,77 +222,96 @@ export class PostsRepository {
     }
   }
 
-  async getPosts(orgId: string, query: GetPostsDto) {
+  async getPosts(
+    orgId: string,
+    query: GetPostsDto,
+    includeAttachments = false
+  ) {
     // Use the provided start and end dates directly
     const startDate = dayjs.utc(query.startDate).toDate();
     const endDate = dayjs.utc(query.endDate).toDate();
 
-    const list = await this._post.model.post.findMany({
-      where: {
-        AND: [
-          {
-            OR: [
-              {
-                organizationId: orgId,
-              },
-            ],
-          },
-          {
-            OR: [
-              {
-                publishDate: {
-                  gte: startDate,
-                  lte: endDate,
-                },
-              },
-              {
-                intervalInDays: {
-                  not: null,
-                },
-              },
-            ],
-          },
-        ],
-        integration: {
-          deletedAt: null,
-          organizationId: orgId,
-          ...(query.customer ? { customerId: query.customer } : {}),
-        },
-        deletedAt: null,
-        parentPostId: null,
-      },
-      select: {
-        id: true,
-        content: true,
-        publishDate: true,
-        releaseURL: true,
-        releaseId: true,
-        state: true,
-        error: true,
-        intervalInDays: true,
-        group: true,
-        creationMethod: true,
-        settings: true,
-        tags: {
-          where: {
-            tag: {
-              deletedAt: null,
+    const whereBase = {
+      AND: [
+        {
+          OR: [
+            {
+              organizationId: orgId,
             },
-          },
-          select: {
-            tag: true,
+          ],
+        },
+      ],
+      integration: {
+        deletedAt: null as any,
+        organizationId: orgId,
+        ...(query.customer ? { customerId: query.customer } : {}),
+      },
+      deletedAt: null as Date | null,
+      parentPostId: null as string | null,
+    };
+
+    const select = {
+      id: true,
+      content: true,
+      publishDate: true,
+      releaseURL: true,
+      releaseId: true,
+      state: true,
+      error: true,
+      note: true,
+      intervalInDays: true,
+      group: true,
+      creationMethod: true,
+      settings: true,
+      ...(includeAttachments ? { image: true } : {}),
+      tags: {
+        where: {
+          tag: {
+            deletedAt: null as Date | null,
           },
         },
-        integration: {
-          select: {
-            id: true,
-            providerIdentifier: true,
-            name: true,
-            picture: true,
-          },
+        select: {
+          tag: true,
         },
       },
-    });
+      integration: {
+        select: {
+          id: true,
+          providerIdentifier: true,
+          name: true,
+          picture: true,
+        },
+      },
+    };
+
+    // The posts of the range and the repeating posts are loaded separately: as
+    // one query ("in the range OR repeating") PostgreSQL can't use the
+    // [organizationId, publishDate] index and reads every post of the
+    // organization from disk, whatever the range is.
+    const [inRange, repeating] = await Promise.all([
+      this._post.model.post.findMany({
+        where: {
+          ...whereBase,
+          publishDate: {
+            gte: startDate,
+            lte: endDate,
+          },
+          intervalInDays: null,
+        },
+        select,
+      }),
+      this._post.model.post.findMany({
+        where: {
+          ...whereBase,
+          intervalInDays: {
+            not: null,
+          },
+        },
+        select,
+      }),
+    ]);
+
+    const list = [...inRange, ...repeating];
 
     // This runs on the request thread, so keep it linear: push into one array
     // (spreading the accumulator on every post was quadratic and blocked the
@@ -268,7 +322,14 @@ export class PostsRepository {
     const result: any[] = [];
 
     for (const row of list) {
-      const post = { ...row, error: this.curatedError(row.error) };
+      const post = {
+        ...row,
+        // the stored error stays on the row after a retry succeeds
+        error:
+          row.state === 'ERROR'
+            ? this.curatedError(row.error, row.integration)
+            : null,
+      };
       if (!post.intervalInDays || post.intervalInDays < 1) {
         result.push(post);
         continue;
@@ -406,6 +467,164 @@ export class PostsRepository {
     };
   }
 
+  async searchPosts(orgId: string, query: SearchPostsDto) {
+    const limit = 20;
+    const batch = 100;
+    const rounds = 10;
+    const keywords = query.keywords.toLowerCase();
+    // \ % and _ are pattern characters in the database's contains
+    const like = (value: string) => value.replace(/[\\%_]/g, '\\$&');
+    const contains = {
+      contains: like(query.keywords),
+      mode: 'insensitive' as const,
+    };
+    // the editor stores & < > as HTML entities
+    const escaped = query.keywords
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    // drops matches that only hit the HTML markup of the content
+    const isMatch = (p: { content?: string | null }) =>
+      striptags(p.content || '')
+        .replace(/&gt;/gi, '>')
+        .replace(/&lt;/gi, '<')
+        .replace(/&amp;/gi, '&')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'")
+        .toLowerCase()
+        .includes(keywords);
+
+    const filters = {
+      organizationId: orgId,
+      deletedAt: null as Date | null,
+      ...(query.startDate || query.endDate
+        ? {
+            publishDate: {
+              ...(query.startDate
+                ? { gte: dayjs.utc(query.startDate).toDate() }
+                : {}),
+              ...(query.endDate
+                ? { lte: dayjs.utc(query.endDate).toDate() }
+                : {}),
+            },
+          }
+        : {}),
+      integration: {
+        deletedAt: null as any,
+        organizationId: orgId,
+        ...(query.customer ? { customerId: query.customer } : {}),
+        ...(query.integrations ? { id: { in: query.integrations } } : {}),
+      },
+    };
+
+    // roots and their thread replies share group, integration and, normally,
+    // publishDate, so ordering by them keeps the rows of one post together
+    const rows = (skip: number) =>
+      this._post.model.post.findMany({
+        where: {
+          ...filters,
+          OR: [
+            { content: contains },
+            ...(escaped !== query.keywords
+              ? [{ content: { ...contains, contains: like(escaped) } }]
+              : []),
+          ],
+        },
+        orderBy: [
+          { publishDate: 'desc' },
+          { group: 'asc' },
+          { integrationId: 'asc' },
+          { id: 'asc' },
+        ],
+        skip,
+        take: batch,
+        select: {
+          group: true,
+          integrationId: true,
+          content: true,
+        },
+      });
+
+    const keys: { group: string; integrationId: string }[] = [];
+    const seen = new Set<string>();
+    let lastKey = '';
+    let cursor = query.cursor || 0;
+    let hasMore = true;
+    let done = false;
+    for (let round = 0; round < rounds && !done; round++) {
+      const batchRows = await rows(cursor);
+      for (const row of batchRows) {
+        const key = `${row.group}:${row.integrationId}`;
+        if (keys.length === limit && key !== lastKey) {
+          done = true;
+          break;
+        }
+        cursor++;
+        if (!seen.has(key) && isMatch(row)) {
+          seen.add(key);
+          lastKey = key;
+          keys.push({ group: row.group, integrationId: row.integrationId! });
+        }
+      }
+      if (!done && batchRows.length < batch) {
+        hasMore = false;
+        done = true;
+      }
+    }
+
+    const roots = keys.length
+      ? await this._post.model.post.findMany({
+          where: {
+            organizationId: orgId,
+            deletedAt: null,
+            parentPostId: null,
+            OR: keys,
+          },
+          select: {
+            id: true,
+            content: true,
+            publishDate: true,
+            releaseURL: true,
+            releaseId: true,
+            state: true,
+            intervalInDays: true,
+            group: true,
+            integrationId: true,
+            creationMethod: true,
+            tags: {
+              where: {
+                tag: {
+                  deletedAt: null,
+                },
+              },
+              select: {
+                tag: true,
+              },
+            },
+            integration: {
+              select: {
+                id: true,
+                providerIdentifier: true,
+                name: true,
+                picture: true,
+              },
+            },
+          },
+        })
+      : [];
+
+    const posts = keys
+      .map((k) =>
+        roots.find(
+          (p) => p.group === k.group && p.integrationId === k.integrationId
+        )
+      )
+      .filter((p) => p);
+
+    return { posts, hasMore, cursor };
+  }
+
   async deletePost(orgId: string, group: string) {
     await this._post.model.post.updateMany({
       where: {
@@ -518,6 +737,52 @@ export class PostsRepository {
         state: 'PUBLISHED',
         releaseURL,
         releaseId: postId,
+        publishedAt: new Date(),
+      },
+    });
+  }
+
+  async channelHasOtherNote(id: string) {
+    const post = await this._post.model.post.findUnique({
+      where: {
+        id,
+      },
+      select: {
+        integrationId: true,
+      },
+    });
+
+    if (!post?.integrationId) {
+      return false;
+    }
+
+    return !!(await this._post.model.post.findFirst({
+      where: {
+        integrationId: post.integrationId,
+        id: {
+          not: id,
+        },
+        note: {
+          not: null,
+        },
+        deletedAt: null,
+      },
+      select: {
+        id: true,
+      },
+    }));
+  }
+
+  setNote(id: string, note: string) {
+    return this._post.model.post.update({
+      where: {
+        id,
+      },
+      data: {
+        note,
+      },
+      select: {
+        id: true,
       },
     });
   }
@@ -626,6 +891,7 @@ export class PostsRepository {
               state: isDraft ? 'DRAFT' : 'QUEUE',
               releaseId: null,
               releaseURL: null,
+              note: null,
             }
           : {}),
       },
@@ -713,6 +979,12 @@ export class PostsRepository {
         : undefined;
 
     for (const value of body.value) {
+      // only the first post of the thread is commented on, it carries the
+      // automation. Left as it is when the caller doesn't send one.
+      const automation =
+        !posts.length && body.automationId !== undefined
+          ? { automationId: body.automationId || null }
+          : {};
       const updateData = (type: 'create' | 'update') => ({
         publishDate: dayjs(date).toDate(),
         integration: {
@@ -751,6 +1023,7 @@ export class PostsRepository {
             }),
         image: JSON.stringify(value.image),
         settings: JSON.stringify(body.settings),
+        ...automation,
         organization: {
           connect: {
             id: orgId,
@@ -1164,6 +1437,7 @@ export class PostsRepository {
     return this._tags.model.tags.update({
       where: {
         id,
+        orgId,
       },
       data: {
         name: body.name,
@@ -1227,6 +1501,7 @@ export class PostsRepository {
       publishDate: true,
       releaseURL: true,
       state: true,
+      note: true,
       integration: {
         select: {
           id: true,
@@ -1265,6 +1540,45 @@ export class PostsRepository {
       },
       take: 1,
       select,
+    });
+  }
+
+  // The channel's latest published posts that are linked to their post on
+  // the platform, newest first
+  async getPublishedPostsByIntegration(
+    orgId: string,
+    integrationId: string,
+    since: Date,
+    take: number
+  ) {
+    return this._post.model.post.findMany({
+      where: {
+        organizationId: orgId,
+        integrationId,
+        state: 'PUBLISHED',
+        publishDate: {
+          gte: since,
+        },
+        deletedAt: null,
+        parentPostId: null,
+        releaseId: {
+          not: null,
+        },
+        NOT: {
+          releaseId: 'missing',
+        },
+      },
+      orderBy: {
+        publishDate: 'desc',
+      },
+      take,
+      select: {
+        id: true,
+        content: true,
+        image: true,
+        publishDate: true,
+        releaseURL: true,
+      },
     });
   }
 

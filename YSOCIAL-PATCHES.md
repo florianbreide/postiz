@@ -3,7 +3,7 @@
 Diese Datei listet jede Abweichung unseres Forks von Postiz. Sie ist die Grundlage für jeden Upstream-Sync.
 
 - Fork: `florianbreide/postiz`, Original: `gitroomhq/postiz-app` (Remote `upstream`)
-- Basis: upstream v2.26.0 (13.11.2026)
+- Basis: upstream v2.31.0 (23.12.2026)
 - Verbindliche Vorgabe: `docs/HANDOVER.md` im Repo `florianbreide/social-hub`
 
 ## Regeln
@@ -18,7 +18,11 @@ Diese Datei listet jede Abweichung unseres Forks von Postiz. Sie ist die Grundla
 
 **Patches: 7 von höchstens 8** (E58)
 
-Letzter Sync: v2.25.3 auf v2.26.0 am 18.11.2026 (Branch `upstream-sync/2026-11`, zwei Zugriffs-Fixes von Postiz, deshalb sofort). Ein Konflikt in `linkedin.page.provider.ts` (Patch 7): Postiz importiert dort neu `BadBody`, beide Importe bleiben. Alle 7 Patches stehen unverändert an ihrer Stelle. Neu bei Postiz: eigene Token-Verschlüsselung (`ENCRYPTION_PROVIDER`), auf unseren Servern nicht gesetzt, Tabelle der Variablen.
+28.12.2026 · Januar-Sync auf v2.31.0 (12da913e). Alle sieben Patches gegen das Tag geprüft. Beide Module, Prisma-Erweiterung, Meta-Scopes, Temporal-Codec und LinkedIn-Seiten bleiben erhalten. Die Angaben „seit“ nennen die ursprüngliche Einführung. V113 ergänzt Hinweise und beendet die Kommentarfolge bei fehlender Plattform-ID. Die Regeln vor der Veröffentlichung und die Sperre bei unklarem Ausgang gelten weiter. Instagram fragt vor Insights den Medientyp ab.
+
+Vor dem Start gesondert freigeben. Upstream ergänzt Automation, AutomationRun und AutomationOptOut, einen Statustyp, Felder und Indizes und entfernt Indizes. Keine eigenen Tabellen. Beim Start greift db push. Sicherung und Wiederherstellung vor dem isolierten Test nachweisen. Beim Rückweg kein altes Image gegen das erweiterte Schema starten. Der neue Workflow release-from-tag.yml reagiert auf Tags. Vor jedem Tag den Workflow im Fork deaktivieren lassen.
+
+Voriger Sync: v2.25.3 auf v2.26.0 am 18.11.2026 (Branch `upstream-sync/2026-11`, zwei Zugriffs-Fixes von Postiz, deshalb sofort). Ein Konflikt in `linkedin.page.provider.ts` (Patch 7): Postiz importiert dort neu `BadBody`, beide Importe bleiben. Alle 7 Patches stehen unverändert an ihrer Stelle. Neu bei Postiz: eigene Token-Verschlüsselung (`ENCRYPTION_PROVIDER`), auf unseren Servern nicht gesetzt, Tabelle der Variablen.
 
 Davor: Sicherheits-Sync von v2.25.1 auf v2.25.3 am 11.11.2026 (Branch `upstream-sync/2026-11-security`). Beide Patches stehen unverändert an ihrer Stelle, der Merge lief ohne Konflikt.
 

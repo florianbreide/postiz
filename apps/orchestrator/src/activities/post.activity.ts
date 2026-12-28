@@ -125,7 +125,7 @@ export class PostActivity {
 
       await this._temporalService.client
         .getRawClient()
-        .workflow.signalWithStart('postWorkflowV112', {
+        .workflow.signalWithStart('postWorkflowV113', {
           workflowId: `post_${post.id}`,
           taskQueue: 'main',
           signal: 'poke',
@@ -152,6 +152,12 @@ export class PostActivity {
           ]),
         });
     }
+  }
+
+  // true when it is the first post of its channel with a note
+  @ActivityMethod()
+  async setPostNote(id: string, note: string) {
+    return this._postService.setNote(id, note);
   }
 
   @ActivityMethod()
@@ -385,6 +391,28 @@ export class PostActivity {
     posts: Post[],
     allowPending: boolean
   ) {
+    // The channel still holds the account id of the login step: no page was
+    // selected, so the platform would reject the post. Thrown as BadBody so
+    // every workflow version - frozen once on main - fails the post with this
+    // message without needing a new workflow. A finished channel can hold the
+    // page id in both fields, so a provider that knows its page ids is asked.
+    const getIntegration = this._integrationManager.getSocialIntegration(
+      integration.providerIdentifier
+    );
+    if (
+      getIntegration?.pageRequiredToPost &&
+      !!integration.rootInternalId &&
+      integration.internalId === integration.rootInternalId &&
+      !getIntegration.isPageId?.(integration.internalId)
+    ) {
+      throw new BadBody(
+        integration.providerIdentifier,
+        JSON.stringify({}),
+        Buffer.from('{}'),
+        'The connection of this channel was not finished. Please finish connecting it and select the page or account to post to, then try again.'
+      );
+    }
+
     integration = await this._integrationService.decryptTokens(integration);
 
     // kept only for in-flight postWorkflowV108 runs, which set a

@@ -11,7 +11,8 @@ export class OrganizationRepository {
   constructor(
     private _organization: PrismaRepository<'organization'>,
     private _userOrg: PrismaRepository<'userOrganization'>,
-    private _user: PrismaRepository<'user'>
+    private _user: PrismaRepository<'user'>,
+    private _oauthAuth: PrismaRepository<'oAuthAuthorization'>
   ) {}
 
   createMaxUser(id: string, name: string, saasName: string, email: string) {
@@ -75,11 +76,14 @@ export class OrganizationRepository {
     return this._organization.model.organization.count();
   }
 
+  // The org's owner (an invite only ever grants USER or ADMIN), so inviting a
+  // super admin into an org can't turn its API key into the super-admin API
   getSuperAdminUser(orgId: string) {
     return this._userOrg.model.userOrganization.findFirst({
       where: {
         organizationId: orgId,
         disabled: false,
+        role: Role.SUPERADMIN,
         user: {
           isSuperAdmin: true,
           deletedAt: null,
@@ -242,6 +246,9 @@ export class OrganizationRepository {
       },
       data: {
         apiKey: AuthService.fixedEncryption(makeSecureId(20)),
+      },
+      select: {
+        id: true,
       },
     });
   }
@@ -450,6 +457,8 @@ export class OrganizationRepository {
       return false;
     }
 
+    await this.revokeOAuthAuthorizations(orgId, userId);
+
     const create = await this._userOrg.model.userOrganization.create({
       data: {
         role,
@@ -645,6 +654,7 @@ export class OrganizationRepository {
                 id: true,
                 sendSuccessEmails: true,
                 sendFailureEmails: true,
+                sendInfoEmails: true,
               },
             },
           },
@@ -664,7 +674,39 @@ export class OrganizationRepository {
     });
   }
 
+  updateTeamMemberRole(orgId: string, userId: string, role: 'USER' | 'ADMIN') {
+    return this._userOrg.model.userOrganization.update({
+      where: {
+        userId_organizationId: {
+          userId,
+          organizationId: orgId,
+        },
+      },
+      data: {
+        role,
+      },
+      select: {
+        id: true,
+      },
+    });
+  }
+
+  private revokeOAuthAuthorizations(orgId: string, userId: string) {
+    return this._oauthAuth.model.oAuthAuthorization.updateMany({
+      where: {
+        organizationId: orgId,
+        userId,
+        revokedAt: null,
+      },
+      data: {
+        revokedAt: new Date(),
+      },
+    });
+  }
+
   async deleteTeamMember(orgId: string, userId: string) {
+    await this.revokeOAuthAuthorizations(orgId, userId);
+
     return this._userOrg.model.userOrganization.delete({
       where: {
         userId_organizationId: {
@@ -696,6 +738,31 @@ export class OrganizationRepository {
       },
       select: {
         shortlink: true,
+      },
+    });
+  }
+
+  getAutoLinkPreview(orgId: string) {
+    return this._organization.model.organization.findUnique({
+      where: {
+        id: orgId,
+      },
+      select: {
+        autoLinkPreview: true,
+      },
+    });
+  }
+
+  updateAutoLinkPreview(orgId: string, autoLinkPreview: boolean) {
+    return this._organization.model.organization.update({
+      where: {
+        id: orgId,
+      },
+      data: {
+        autoLinkPreview,
+      },
+      select: {
+        autoLinkPreview: true,
       },
     });
   }
