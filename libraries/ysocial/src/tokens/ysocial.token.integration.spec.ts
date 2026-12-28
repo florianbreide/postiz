@@ -1117,7 +1117,7 @@ describeIt('token encryption with a real database', () => {
         inBetweenSteps: false,
         token: 'page-token',
         profile: 'page',
-      });
+      }, login);
       const row = await stored(login.id);
       expect(isCipher(row.token, 'token')).toBe(true);
       expect(isCipher(row.refreshToken, 'refreshToken')).toBe(true);
@@ -1155,7 +1155,7 @@ describeIt('token encryption with a real database', () => {
         inBetweenSteps: false,
         token: 'page-token',
         profile: 'page',
-      });
+      }, login);
 
       const row = await stored(existing.id);
       expect(isCipher(row.token, 'token')).toBe(true);
